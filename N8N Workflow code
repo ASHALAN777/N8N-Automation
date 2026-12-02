@@ -1,0 +1,1464 @@
+{
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9,13,17 * * *"
+            }
+          ]
+        }
+      },
+      "name": "Fetch Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        1152,
+        2160
+      ],
+      "id": "b8a381d1-6508-4441-b6dc-15880aaa0bd2"
+    },
+    {
+      "parameters": {},
+      "name": "Manual Test",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        1168,
+        2368
+      ],
+      "id": "7ccbe97f-226e-43fa-97a1-6f07159dcb7f"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT coalesce(json_agg(job_id), '[]'::json) AS ids FROM public.jobs WHERE status <> 'new' OR created_at > now() - interval '1 hour';",
+        "options": {}
+      },
+      "name": "Get Seen IDs",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1632,
+        2240
+      ],
+      "id": "806c3aa2-6f03-4ea0-baee-c28b898b372d",
+      "credentials": {
+        "postgres": {
+          "id": "tkdWtBLW7d7o18kj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "https://api.openwebninja.com/realtime-linkedin-data/search",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "query",
+              "value": "={{ ['data analyst','software developer','QA tester','business analyst','customer support','technical support','HR recruiter','sales executive','digital marketing','finance accountant','operations executive','graduate trainee engineer','python developer','web developer','data entry'][Math.floor(Math.random()*15)] }}"
+            },
+            {
+              "name": "location",
+              "value": "India"
+            },
+            {
+              "name": "date_posted",
+              "value": "week"
+            },
+            {
+              "name": "num_pages",
+              "value": "2"
+            },
+            {
+              "name": "sort_by",
+              "value": "date"
+            },
+            {
+              "name": "page",
+              "value": "1"
+            },
+            {
+              "name": "include_details",
+              "value": "true"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "your api key "
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Fetch Jobs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1904,
+        2288
+      ],
+      "id": "e36d87b5-c4c7-4d22-9699-9407c1fb690c"
+    },
+    {
+      "parameters": {
+        "jsCode": "const MAX_YEARS = 3;\nconst MAX_PER_RUN = 10;\nconst seen = new Set($('Get Seen IDs').first().json.ids || []);\nconst BAD_TITLE = /\\b(senior|sr\\.?|lead|manager|principal|architect|head|director|staff|vp|chief)\\b/i;\nconst BAD_LEVEL = /(mid-senior|director|executive)/i;\n\nconst cyrb53 = (str, seed = 0) => {\n  let h1 = 0xdeadbeef ^ seed, h2 = 0x41c6ce57 ^ seed;\n  for (let i = 0, ch; i < str.length; i++) {\n    ch = str.charCodeAt(i);\n    h1 = Math.imul(h1 ^ ch, 2654435761);\n    h2 = Math.imul(h2 ^ ch, 1597334677);\n  }\n  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507); h1 ^= Math.imul(h2 ^ (h2 >>> 13), 3266489909);\n  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507); h2 ^= Math.imul(h1 ^ (h1 >>> 13), 3266489909);\n  return 4294967296 * (2097151 & h2) + (h1 >>> 0);\n};\nconst makeId = s => (cyrb53(s, 1).toString(16).padStart(14, '0') + cyrb53(s, 2).toString(16).padStart(14, '0')).slice(0, 24);\n\nconst out = [];\nconst rows = $input.first().json.data || [];\nfor (const j of rows) {\n  if (!j.job_id) continue;\n  const sid = makeId(String(j.job_id));\n  if (seen.has(sid)) continue;\n\n  const title = j.job_title || '';\n  if (BAD_TITLE.test(title)) continue;\n  if (BAD_LEVEL.test(j.job_seniority_level || '')) continue;\n\n  const months = j.job_required_experience && j.job_required_experience.required_experience_in_months;\n  if (months !== null && months !== undefined && Number(months) > MAX_YEARS * 12) continue;\n\n  const description = j.job_description || '';\n  if (description.length < 80) continue;   // nothing for Gemini to read\n\n  seen.add(sid);\n  out.push({ json: {\n    sid, title,\n    company: j.employer_name || '',\n    location: j.job_location || [j.job_city, j.job_state, j.job_country].filter(Boolean).join(', ') || 'India',\n    type: j.job_employment_type || '',\n    level: j.job_seniority_level || '',\n    apply: j.job_apply_link || '',\n    desc: ((j.job_salary_string ? 'Salary: ' + j.job_salary_string + '. ' : '') + description).slice(0, 3500)\n  } });\n  if (out.length >= MAX_PER_RUN) break;\n}\nreturn out;"
+      },
+      "name": "Filter Entry Level",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2144,
+        2288
+      ],
+      "id": "014668ce-f5c9-4c02-8b60-3e98bee950eb"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=your api key ",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({contents:[{parts:[{text: \"You analyse LinkedIn job postings for FresherKick, an Indian fresher and entry-level job platform. Jobs can be in ANY category (IT, data, QA, engineering, business analysis, finance, HR, sales, marketing, operations, customer or technical support). Always use the real title and description. Never invent salary, skills, qualifications, experience or company details.\\n\\nJOB\\nTitle: \" + $json.title + \"\\nCompany: \" + $json.company + \"\\nLocation: \" + $json.location + \"\\nEmployment type: \" + $json.type + \"\\nLinkedIn seniority label: \" + $json.level + \"\\nApply URL: \" + $json.apply + \"\\nDescription:\\n\" + $json.desc + \"\\n\\nYour job is to report FACTS. Do not decide whether the job is suitable; our code decides.\\n\\nReturn ONE JSON object with exactly these keys:\\nmin_years: integer or null. The minimum years of experience the posting asks for. Use 0 when freshers, graduates, trainees, interns or entry level are welcome, or when no experience is required. For a range such as 1-3 years return 1. If experience is not mentioned anywhere, return 0 when the title or seniority label suggests junior, trainee, associate or entry level, otherwise null.\\nis_senior_role: boolean. true only when the role is clearly senior (lead, manager, architect, principal, head) or asks the person to lead a team or own architecture.\\nexp_label: string, at most 12 characters, such as Fresher, 0-1 Yrs, 0-2 Yrs, 1-3 Yrs or Not stated.\\nrole_short: accurate job title, under 26 characters.\\nsalary: the actual salary if mentioned, otherwise Not mentioned.\\nsummary: exactly four short lines separated by newline characters, covering the role, key skills, education needed (only if stated) and main duties.\\ncaption: engaging Instagram Reel caption in simple English with emojis, the role, company, location, experience, three key skills and exactly five relevant hashtags. Under 900 characters. The last line must be exactly: Comment any emoji to get the link 👇\\nblog_html: detailed SEO-friendly HTML job post with an h2 title, then company, location, experience, salary, overview, responsibilities, skills, education, employment type and how to apply (use the Apply URL above). End with an h3 Tips to crack this role containing four practical tips for this job category. Use the exact job title naturally with location and skill keywords. Original and useful, no keyword stuffing.\\n\\nReturn valid JSON only. No Markdown fences, no explanations.\"}]}],generationConfig:{responseMimeType:'application/json',temperature:0.3,thinkingConfig:{thinkingBudget:0} } }) }}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 7000
+            }
+          }
+        }
+      },
+      "name": "Gemini Read JD",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2432,
+        2160
+      ],
+      "id": "ff49247f-45d3-408f-84e7-c8b2d86be441",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const MAX_MIN_YEARS = 3;\nconst TAIL = 'Comment any emoji to get the link 👇';\nconst src = $('Filter Entry Level').all();\nconst ai = $input.all();\nconst out = [];\n\nfor (let i = 0; i < ai.length; i++) {\n  const j = src[i] && src[i].json;\n  if (!j) continue;\n  try {\n    const parts = ai[i].json.candidates && ai[i].json.candidates[0] && ai[i].json.candidates[0].content && ai[i].json.candidates[0].content.parts;\n    const raw = (parts || []).map(p => p.text || '').join('');\n    if (!raw) { console.log('No Gemini text for: ' + j.title + ' ' + JSON.stringify(ai[i].json.error || '').slice(0, 150)); continue; }\n\n    let a = JSON.parse(raw.replace(/^```json\\s*/i, '').replace(/\\s*```$/, '').trim());\n    if (Array.isArray(a)) a = a[0];\n    if (!a) continue;\n\n    if (a.is_senior_role === true) { console.log('Skipped (senior): ' + j.title); continue; }\n    const hasMin = a.min_years !== null && a.min_years !== undefined && a.min_years !== '' && !Number.isNaN(Number(a.min_years));\n    const min = hasMin ? Number(a.min_years) : null;\n    if (min !== null && min > MAX_MIN_YEARS) { console.log('Skipped (' + min + '+ yrs): ' + j.title); continue; }\n\n    const caption = [\n  '🚀 Looking for your next career opportunity?',\n  '',\n  '💼 ' + j.title,\n  '',\n  '🏢 Company: ' + j.company,\n  '📍 Location: ' + j.location,\n  '🎯 Experience: ' + (a.exp_label || 'Not specified'),\n  '',\n  'Discover more fresher and entry-level job opportunities with FresherKick!',\n  '',\n  '👇 Comment any emoji to get the application link.',\n  '',\n  '❤️ Follow @fresherkick2026 for daily job updates, fresher opportunities and career tips.',\n  '',\n  '🔔 Turn on notifications so you never miss an opportunity!',\n  '',\n  '#FresherJobs #FreshersHiring #JobOpportunities #IndiaJobs #FresherKick'\n].join('\\n').slice(0, 2200);\n\n    const label = String(a.exp_label || (min === 0 ? 'Fresher' : 'Not stated')).slice(0, 14);\n    const blog = String(a.blog_html || '').trim() ||\n      ('<h2>' + j.title + '</h2><p><b>Company:</b> ' + j.company + '</p><p><b>Location:</b> ' + j.location + '</p>');\n\n    out.push({ json: { ...j,\n      exp_label: label,\n      role_short: String(a.role_short || j.title).slice(0, 40),\n      salary: String(a.salary || 'Not mentioned').slice(0, 60),\n      summary: String(a.summary || ''),\n      caption,\n      blog_html: blog } });\n  } catch (e) {\n    console.log('Parse error for ' + j.title + ': ' + e.message);\n  }\n}\nreturn out;"
+      },
+      "name": "Parse AI",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2720,
+        2240
+      ],
+      "id": "c0ac9006-378f-4e2a-aeb2-cfb35f2280f5"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO public.jobs (job_id,title,company,location,salary,exp_label,apply_url,summary,caption,blog_html,role_short,status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'new') ON CONFLICT (job_id) DO UPDATE SET title=EXCLUDED.title, company=EXCLUDED.company, location=EXCLUDED.location, salary=EXCLUDED.salary, exp_label=EXCLUDED.exp_label, apply_url=EXCLUDED.apply_url, summary=EXCLUDED.summary, caption=EXCLUDED.caption, blog_html=EXCLUDED.blog_html, role_short=EXCLUDED.role_short WHERE jobs.status='new' RETURNING *;",
+        "options": {
+          "queryReplacement": "={{ [$json.sid,$json.title,$json.company,$json.location,$json.salary,$json.exp_label,$json.apply,$json.summary,$json.caption,$json.blog_html,$json.role_short] }}"
+        }
+      },
+      "name": "Save Job",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        2944,
+        2208
+      ],
+      "id": "b34471d1-919b-4ce8-bf0d-8f810bab09a3",
+      "credentials": {
+        "postgres": {
+          "id": "tkdWtBLW7d7o18kj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/your token/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({chat_id:'',disable_web_page_preview:true,text:'💼 '+$json.title+'\\n🏢 '+$json.company+' | 📍 '+$json.location+'\\n🎯 '+$json.exp_label+'   💰 '+$json.salary+'\\n\\n'+$json.summary+'\\n\\n🔗 '+$json.apply_url+'\\n\\nJob OK? Make the video + blog?',reply_markup:{inline_keyboard:[[{text:'✅ Approve',callback_data:'a1:'+$json.job_id},{text:'❌ Reject',callback_data:'r1:'+$json.job_id}]]} }) }}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1200
+            }
+          }
+        }
+      },
+      "name": "Send Job Card",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2944,
+        2112
+      ],
+      "id": "c5c1725f-fcce-4334-b253-b8091e4f6415",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE public.jobs SET status='sent' WHERE job_id=$1 AND status='new';",
+        "options": {
+          "queryReplacement": "={{ [$('Save Job').item.json.job_id] }}"
+        }
+      },
+      "name": "Mark Sent",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        3584,
+        2240
+      ],
+      "id": "42470214-548a-44f4-a404-a83b07b124e7",
+      "credentials": {
+        "postgres": {
+          "id": "tkdWtBLW7d7o18kj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const q = $('Telegram Trigger').first().json.callback_query;\n\nconst [action, sid] = String(q.data || '').split(':');\n\nreturn {\n  json: {\n    action,\n    sid,\n    cb_id: q.id,\n    chat_id: q.message.chat.id,\n    msg_id: q.message.message_id\n  }\n};"
+      },
+      "name": "Parse Callback",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1728,
+        2592
+      ],
+      "id": "81cc0576-a54a-42ca-b0f6-5c3359d9197d"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/your bit tokem/editMessageReplyMarkup",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({chat_id:$('Parse Callback').item.json.chat_id,message_id:$('Parse Callback').item.json.msg_id,reply_markup:{inline_keyboard:[]} }) }}",
+        "options": {}
+      },
+      "name": "Remove Buttons",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1984,
+        2704
+      ],
+      "id": "06b454e5-98bb-438e-9351-a98f310d34bf",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: $('Parse Callback').first().json }];"
+      },
+      "name": "Restore Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2240,
+        2688
+      ],
+      "id": "c4ba9329-5479-4f98-a4b3-410396d64e4f"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE public.jobs SET status='rejected' WHERE job_id=$1 AND status='sent';",
+        "options": {
+          "queryReplacement": "={{ [$json.sid] }}"
+        }
+      },
+      "name": "Reject Job",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        2768,
+        2480
+      ],
+      "id": "e34ee5e1-5d09-46e1-97d0-df14b05e6d60",
+      "credentials": {
+        "postgres": {
+          "id": "tkdWtBLW7d7o18kj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE public.jobs\nSET status = 'rendering', started_at = now(), approved_at = now()\nWHERE job_id = $1 AND status = 'sent'\nRETURNING *;",
+        "options": {
+          "queryReplacement": "={{ [$json.sid] }}"
+        }
+      },
+      "name": "Claim Job",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        2752,
+        2768
+      ],
+      "id": "a28feaec-af36-4f33-8072-4c8f9ff2d235",
+      "credentials": {
+        "postgres": {
+          "id": "tkdWtBLW7d7o18kj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot token/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({chat_id:'5',text:'🎬 Making the video + blog for: '+$json.title+' @ '+$json.company+' (takes a few minutes)'}) }}",
+        "options": {}
+      },
+      "name": "Tell Rendering",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3200,
+        2480
+      ],
+      "id": "c311a62c-2fcc-469c-ae7a-38a588a5b36f"
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: $('Claim Job').first().json }];"
+      },
+      "name": "Row Back",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3424,
+        2608
+      ],
+      "id": "6218beb2-0402-47c2-a00e-64ef82b24a60"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/gooonooo/reel-maker/actions/workflows/reel.yml/dispatches",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "auth token"
+            },
+            {
+              "name": "Accept",
+              "value": "application/vnd.github+json"
+            },
+            {
+              "name": "X-GitHub-Api-Version",
+              "value": "2022-11-28"
+            },
+            {
+              "name": "User-Agent",
+              "value": "n8n-fresherkick"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ref:'main',inputs:{job_id:$json.job_id,role:$json.role_short,company:$json.company,location:$json.location,exp_label:$json.exp_label,blur_area:'full',callback_url:'https://n8n-1-123-93.onrender.com/webhook/render-done'} }) }}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 3000
+            }
+          }
+        }
+      },
+      "name": "Dispatch GitHub",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3824,
+        2432
+      ],
+      "id": "75a86dbb-d1ba-436c-aecf-608990bff1c4",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const b = $input.first().json.body || {};\nif (!b.job_id || !b.video_url) return [];\nreturn [{ json: { job_id: b.job_id, video_url: b.video_url, video_used: b.video_used || '' } }];"
+      },
+      "name": "Check Secret",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1632,
+        3088
+      ],
+      "id": "13bb201c-c9d9-4b3e-8410-d1fd69ff1bef"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE public.jobs SET reel_url=$2, video_used=$3, status='review' WHERE job_id=$1 AND status='rendering' RETURNING *;",
+        "options": {
+          "queryReplacement": "={{ [$json.job_id,$json.video_url,$json.video_used] }}"
+        }
+      },
+      "name": "Save Reel",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1840,
+        3088
+      ],
+      "id": "0c4b7f4d-2f18-466b-aace-e551b383393f",
+      "credentials": {
+        "postgres": {
+          "id": "tkdWtBLW7d7o18kj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE public.jobs SET blog_link=$2, blog_post_id=$3 WHERE job_id=$1 RETURNING *;",
+        "options": {
+          "queryReplacement": "={{ [$('Start Posting').first().json.job_id,$json.url,$json.id] }}"
+        }
+      },
+      "name": "Save Blog",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        2912,
+        3088
+      ],
+      "id": "2fe822b0-fbe4-47b2-b493-938475607ac4",
+      "credentials": {
+        "postgres": {
+          "id": "tkdWtBLW7d7o18kj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org//sendVideo",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({chat_id:'',video:$json.reel_url,caption:('🎬 '+$json.role_short+' @ '+$json.company+'\\n\\nPost on Instagram + Blogger?').slice(0,1000),reply_markup:{inline_keyboard:[[{text:'✅ Approve',callback_data:'a2:'+$json.job_id},{text:'❌ Reject',callback_data:'r2:'+$json.job_id}]]} }) }}",
+        "options": {}
+      },
+      "name": "Send Preview",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2144,
+        3104
+      ],
+      "id": "e7a57265-641b-475e-8c20-6f5c878e62fc"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE public.jobs SET status='posting' WHERE job_id=$1 AND status='review' RETURNING *;",
+        "options": {
+          "queryReplacement": "={{ [$json.sid] }}"
+        }
+      },
+      "name": "Start Posting",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        2432,
+        3200
+      ],
+      "id": "506ba53e-7f35-4bc5-8083-1b7327f3db7a",
+      "credentials": {
+        "postgres": {
+          "id": "tkdWtBLW7d7o18kj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "media_type",
+              "value": "REELS"
+            },
+            {
+              "name": "video_url",
+              "value": "={{ $json.reel_url }}"
+            },
+            {
+              "name": "caption",
+              "value": "={{ $json.caption }}"
+            },
+            {
+              "name": "share_to_feed",
+              "value": "true"
+            },
+            {
+              "name": "access_token",
+              "value": "youe access token"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "IG Create Reel",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2992,
+        3280
+      ],
+      "id": "7c2cfd16-1315-4aa8-a48b-9f155a73f3db"
+    },
+    {
+      "parameters": {
+        "amount": 30
+      },
+      "name": "IG Wait",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        3200,
+        3280
+      ],
+      "id": "212524d3-d015-4e3b-bccb-c1e31f1e8c76",
+      "webhookId": "4936f19a-97f3-46f0-ad7b-13f74e98ec87"
+    },
+    {
+      "parameters": {
+        "url": "=https://graph.facebook.com/v21.0/{{ $('IG Create Reel').first().json.id }}",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "fields",
+              "value": "status_code"
+            },
+            {
+              "name": "access_token"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "IG Check Status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3424,
+        3280
+      ],
+      "id": "f5c0c8b8-bda5-4bf6-93a3-a5df4e732057"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v",
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "creation_id",
+              "value": "={{ $('IG Create Reel').first().json.id }}"
+            },
+            {
+              "name": "access_token"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "IG Publish",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3872,
+        3200
+      ],
+      "id": "702ef6cf-32f3-4224-858a-b481a1f6c855"
+    },
+    {
+      "parameters": {
+        "url": "=https://graph.facebook.com/v21.0/{{ $json.id }}",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "fields",
+              "value": "permalink"
+            },
+            {
+              "name": "access_token"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "IG Permalink",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4080,
+        3200
+      ],
+      "id": "cb368bed-1176-4840-9fa1-22ea06d5d74d"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE public.jobs SET status='posted', ig_media_id=$2, ig_link=$3, posted_at=now() WHERE job_id=$1 RETURNING *;",
+        "options": {
+          "queryReplacement": "={{ [$('Start Posting').first().json.job_id,$('IG Publish').first().json.id,$json.permalink] }}"
+        }
+      },
+      "name": "Save Posted",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        4320,
+        3248
+      ],
+      "id": "b53ab5c1-063f-46a9-a0f7-b370219c41d3",
+      "credentials": {
+        "postgres": {
+          "id": "tkdWtBLW7d7o18kj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({chat_id:'5',disable_web_page_preview:true,text:'✅ Posted: '+$json.title+' @ '+$json.company+'\\n📸 Instagram: '+$json.ig_link+'\\n📝 Blog: '+$json.blog_link}) }}",
+        "options": {}
+      },
+      "name": "Tell Posted",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4736,
+        3296
+      ],
+      "id": "c4567586-49f0-48ad-9c1e-1158639eeafc"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE public.jobs SET status='failed' WHERE job_id=$1 RETURNING *;",
+        "options": {
+          "queryReplacement": "={{ [$('Start Posting').first().json.job_id] }}"
+        }
+      },
+      "name": "Mark Failed",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        3888,
+        3520
+      ],
+      "id": "6bbf9747-0589-4de6-a835-8e39bb4f57d9",
+      "credentials": {
+        "postgres": {
+          "id": "tkdWtBLW7d7o18kj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({chat_id:'5',text:'⚠️ Instagram posting failed for: '+$json.title+' @ '+$json.company+'. Check the n8n executions.'}) }}",
+        "options": {}
+      },
+      "name": "Tell Failed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4272,
+        3440
+      ],
+      "id": "4135f5fa-fd32-4bc0-8328-51b309175831"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE public.jobs SET status='rejected' WHERE job_id=$1 AND status='review' RETURNING *;",
+        "options": {
+          "queryReplacement": "={{ [$json.sid] }}"
+        }
+      },
+      "name": "Reject Review",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        2768,
+        3584
+      ],
+      "id": "ce2ee82a-bc6b-439a-ac5e-f61ba069ff17",
+      "credentials": {
+        "postgres": {
+          "id": "tkdWtBLW7d7o18kj",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({chat_id:'',text:'❌ Rejected: '+$('Reject Review').item.json.title}) }}",
+        "options": {}
+      },
+      "name": "Tell Deleted",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3200,
+        3584
+      ],
+      "id": "9299dc62-69ee-439a-a157-04aa97397e73"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "a1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "0"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "a1"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "r1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "0"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "r1"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "a2",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "0"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "a2"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "r2",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "0"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "r2"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Route",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        2464,
+        2768
+      ],
+      "id": "cb71e07c-d14f-4eae-9e3d-8d9d10e2e4e9"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bBJU/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({chat_id:'5',text:'⚠️ Could not start the video job on GitHub. Check the GitHub token, the repo name reel-maker and the file reel.yml, then approve again.'}) }}",
+        "options": {}
+      },
+      "name": "Tell Dispatch Failed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4368,
+        2704
+      ],
+      "id": "4075085e-fb7e-420e-ac4a-d0974a083106"
+    },
+    {
+      "parameters": {
+        "updates": [
+          "callback_query"
+        ],
+        "additionalFields": {}
+      },
+      "id": "5b84249e-4c42-45d5-b8bf-5604d75d1526",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        1280,
+        2704
+      ],
+      "webhookId": "9c93b7e8-0d7d-4944-8d77-e76fe51b84e8",
+      "credentials": {
+        "telegramApi": {
+          "id": "KBlWwua0q5471Fod",
+          "name": "Twitter "
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.status_code }}",
+                    "rightValue": "FINISHED",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "0"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "ready"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.status_code }}",
+                    "rightValue": "ERROR",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "0"
+                  },
+                  {
+                    "leftValue": "={{ $runIndex }}",
+                    "rightValue": 11,
+                    "operator": {
+                      "type": "number",
+                      "operation": "gte"
+                    },
+                    "id": "1"
+                  }
+                ],
+                "combinator": "or"
+              },
+              "renameOutput": true,
+              "outputKey": "fail"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "wait"
+        }
+      },
+      "name": "IG Ready?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        3648,
+        3280
+      ],
+      "id": "f107f261-ab2b-44ec-b4f1-36a9fdd8890d"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "authentication": "headerAuth",
+        "options": {}
+      },
+      "id": "ffd4fa41-b4f5-43d4-86ec-abf352dde13b",
+      "name": "github notification",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        1360,
+        3088
+      ],
+      "webhookId": "2eb594b8-6f33-478e-a723-27b730407957",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "wOBYbILpMSpah8qN",
+          "name": "X bearerr"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "# OG \n**Double click** to edit me. [Guide](https://docs.n8n.io/workflows/components/sticky-notes/)",
+        "height": 1984,
+        "width": 4000,
+        "color": 6
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1056,
+        1872
+      ],
+      "typeVersion": 1,
+      "id": "4a7a7a3e-3e46-465c-b0a6-2d440cf464e0",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://www.googleapis.com/blogger/v3/blogs/3551825377692231015/posts",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  kind: 'blogger#post',\n  title: `${$json.role_short} Hiring at ${$json.company} | ${$json.exp_label}`,\n  labels: ['Jobs', 'Freshers', $json.company],\n  customMetaData: `${$json.role_short} job at ${$json.company}. ${$json.exp_label}. Check details and apply now.`.slice(0,150),\n  content: `\n<div class=\"job-box\">\n  <table>\n    <tr><td><b>🏢 Company</b></td><td>${$json.company}</td></tr>\n    <tr><td><b>💼 Role</b></td><td>${$json.role_short}</td></tr>\n    <tr><td><b>🎓 Experience</b></td><td>${$json.exp_label}</td></tr>\n    <tr><td><b>📅 Posted</b></td><td>${$now.toFormat('MMMM d, yyyy')}</td></tr>\n  </table>\n  <p style=\"margin:14px 0 0\"><a class=\"apply-btn\" href=\"${$json.apply_url}\" target=\"_blank\" rel=\"nofollow noopener\">Apply Now →</a></p>\n</div>\n<div style=\"text-align:center;margin-bottom:20px\">\n  <video controls playsinline style=\"max-width:100%;width:360px;border-radius:10px\" src=\"${$json.reel_url}\"></video>\n</div>\n<div style=\"line-height:1.6;font-size:16px\">\n  ${$json.blog_html}\n</div>\n<div style=\"text-align:center;margin:30px 0\">\n  <a class=\"apply-btn\" href=\"${$json.apply_url}\" target=\"_blank\" rel=\"nofollow noopener\">Apply Now →</a>\n</div>\n`\n}) }}",
+        "options": {}
+      },
+      "name": "Post to Blogger1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2720,
+        3056
+      ],
+      "id": "70a688e2-660b-48df-a0e6-e96b40ff000a",
+      "credentials": {
+        "googleOAuth2Api": {
+          "id": "lmXDPzPLgIzSdCjz",
+          "name": "Google account 2"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Fetch Schedule": {
+      "main": [
+        [
+          {
+            "node": "Get Seen IDs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Test": {
+      "main": [
+        [
+          {
+            "node": "Get Seen IDs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Seen IDs": {
+      "main": [
+        [
+          {
+            "node": "Fetch Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Jobs": {
+      "main": [
+        [
+          {
+            "node": "Filter Entry Level",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Entry Level": {
+      "main": [
+        [
+          {
+            "node": "Gemini Read JD",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini Read JD": {
+      "main": [
+        [
+          {
+            "node": "Parse AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse AI": {
+      "main": [
+        [
+          {
+            "node": "Save Job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Job": {
+      "main": [
+        [
+          {
+            "node": "Send Job Card",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Job Card": {
+      "main": [
+        [
+          {
+            "node": "Mark Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Callback": {
+      "main": [
+        [
+          {
+            "node": "Remove Buttons",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remove Buttons": {
+      "main": [
+        [
+          {
+            "node": "Restore Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore Context": {
+      "main": [
+        [
+          {
+            "node": "Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim Job": {
+      "main": [
+        [
+          {
+            "node": "Tell Rendering",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tell Rendering": {
+      "main": [
+        [
+          {
+            "node": "Row Back",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Row Back": {
+      "main": [
+        [
+          {
+            "node": "Dispatch GitHub",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dispatch GitHub": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Tell Dispatch Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Secret": {
+      "main": [
+        [
+          {
+            "node": "Save Reel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Reel": {
+      "main": [
+        [
+          {
+            "node": "Send Preview",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Blog": {
+      "main": [
+        [
+          {
+            "node": "IG Create Reel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start Posting": {
+      "main": [
+        [
+          {
+            "node": "Post to Blogger1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IG Create Reel": {
+      "main": [
+        [
+          {
+            "node": "IG Wait",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IG Wait": {
+      "main": [
+        [
+          {
+            "node": "IG Check Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IG Check Status": {
+      "main": [
+        [
+          {
+            "node": "IG Ready?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IG Publish": {
+      "main": [
+        [
+          {
+            "node": "IG Permalink",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IG Permalink": {
+      "main": [
+        [
+          {
+            "node": "Save Posted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Posted": {
+      "main": [
+        [
+          {
+            "node": "Tell Posted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Failed": {
+      "main": [
+        [
+          {
+            "node": "Tell Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reject Review": {
+      "main": [
+        [
+          {
+            "node": "Tell Deleted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route": {
+      "main": [
+        [
+          {
+            "node": "Claim Job",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject Job",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Start Posting",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Parse Callback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IG Ready?": {
+      "main": [
+        [
+          {
+            "node": "IG Publish",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark Failed",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "IG Wait",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "github notification": {
+      "main": [
+        [
+          {
+            "node": "Check Secret",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Post to Blogger1": {
+      "main": [
+        [
+          {
+            "node": "Save Blog",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "59fb4bb7988fcb8ba6baf9854643adeac579baf024da3f54d02f71808e5b90cc"
+  }
+}
